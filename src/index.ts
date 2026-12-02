@@ -1,5 +1,11 @@
 // Compiler
-export { compile, discoverSources, rankNodes, trimNodesToBudget } from './compiler/index.js';
+export {
+  compile,
+  discoverSources,
+  rankNodes,
+  RequiredContextBudgetError,
+  trimNodesToBudget,
+} from './compiler/index.js';
 export { parseMarkdown, stripFrontmatter } from './compiler/parser.js';
 export type { HeadingNode } from './compiler/parser.js';
 export { extractSection, extractAllLevel2, cleanContent } from './compiler/extractor.js';

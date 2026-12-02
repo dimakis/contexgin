@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
@@ -1021,6 +1021,53 @@ context:
         payload: {},
       });
       expect(response.statusCode).toBe(400);
+    });
+
+    it('answers 422 with the minimum budget when required guidance does not fit', async () => {
+      // 2026-12-01: every Centaur review compile for a root whose AGENTS.md
+      // exceeded the 6000-token request returned an opaque, unlogged 500.
+      const root = path.join(tmpDir, 'large-guidance');
+      await fs.mkdir(root, { recursive: true });
+      const guidance = Array.from(
+        { length: 80 },
+        (_, i) => `Rule ${i}: ${'keep it tidy '.repeat(8)}`,
+      );
+      await fs.writeFile(path.join(root, 'AGENTS.md'), `# Guidance\n\n${guidance.join('\n')}\n`);
+      server = await createServer({ ...DEFAULT_CONFIG, roots: [root], dbPath: ':memory:' });
+      await server.rebuild();
+      const errors: string[] = [];
+      const spy = vi.spyOn(console, 'error').mockImplementation((line) => {
+        errors.push(String(line));
+      });
+
+      try {
+        const response = await server.app.inject({
+          method: 'POST',
+          url: '/compile',
+          payload: { spoke: root, budget: 200 },
+        });
+        const body = response.json();
+
+        expect(response.statusCode).toBe(422);
+        expect(body.code).toBe('REQUIRED_CONTEXT_EXCEEDS_BUDGET');
+        expect(body.budget).toBe(200);
+        expect(body.minimumTokens).toBeGreaterThan(200);
+        expect(body.sources).toEqual(['AGENTS.md']);
+        expect(errors.some((line) => line.includes('code=REQUIRED_CONTEXT_EXCEEDS_BUDGET'))).toBe(
+          true,
+        );
+
+        // The reported minimum is sufficient: a retry at that budget compiles.
+        const retry = await server.app.inject({
+          method: 'POST',
+          url: '/compile',
+          payload: { spoke: root, budget: body.minimumTokens },
+        });
+        expect(retry.statusCode).toBe(200);
+        expect(retry.json().context).toContain('Rule 79');
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('compile returns typed nodes', async () => {

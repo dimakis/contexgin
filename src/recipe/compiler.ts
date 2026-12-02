@@ -190,6 +190,13 @@ async function compileBootContext(
   };
 }
 
+const warnedContextBlocks = new Set<string>();
+
+/** Forget which missing context blocks were already reported (tests only). */
+export function resetContextBlockWarnings(): void {
+  warnedContextBlocks.clear();
+}
+
 /**
  * Compile context blocks from configuration.
  */
@@ -213,9 +220,16 @@ async function compileContextBlocks(
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      console.warn(
-        `[recipe] Failed to load context block ${block.id} from ${block.source}: ${msg}`,
-      );
+      // Recipes compile on every agent context request; a stale reference
+      // would otherwise repeat the same warning indefinitely. Warn once per
+      // block, source and failure until it changes.
+      const key = `${workspaceRoot}\0${block.id}\0${block.source}\0${msg}`;
+      if (!warnedContextBlocks.has(key)) {
+        warnedContextBlocks.add(key);
+        console.warn(
+          `[recipe] Failed to load context block ${block.id} from ${block.source}: ${msg} (reported once per process)`,
+        );
+      }
     }
   }
 
