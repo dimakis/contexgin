@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { discoverAndAdapt } from '../../adapter/index.js';
-import { compile } from '../../compiler/index.js';
+import { compile, RequiredContextBudgetError } from '../../compiler/index.js';
 import { findSpoke, isAccessible } from '../../graph/query.js';
 import { DEFAULT_COMPILE_BUDGET } from '../types.js';
 import type { ServerConfig, ServerState, CompileRequest, CompileResponse } from '../types.js';
@@ -150,8 +150,26 @@ export function compileRoute(app: FastifyInstance, state: ServerState, config: S
       return response;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      request.log.error({ err, spoke: spokeQuery }, 'Compilation failed');
-      return reply.status(500).send({ error: `Compilation failed: ${message}` });
+      // The server runs with Fastify's logger disabled, so request.log is a
+      // no-op: report failures on stderr with a stable code instead.
+      if (err instanceof RequiredContextBudgetError) {
+        console.error(
+          `[compile] code=${err.code} workspace=${workspace.id} budget=${err.budget} minimum=${err.minimumTokens} sources=${err.sources.join(',')}`,
+        );
+        return reply.status(422).send({
+          error: `Compilation failed: ${message}`,
+          code: err.code,
+          budget: err.budget,
+          minimumTokens: err.minimumTokens,
+          sources: err.sources,
+        });
+      }
+      console.error(
+        `[compile] code=COMPILE_FAILED workspace=${workspace.id} error=${err instanceof Error ? err.name : 'unknown'}: ${message}`,
+      );
+      return reply
+        .status(500)
+        .send({ error: `Compilation failed: ${message}`, code: 'COMPILE_FAILED' });
     }
   });
 }

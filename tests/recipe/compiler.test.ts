@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { compileAgent } from '../../src/recipe/compiler.js';
+import { compileAgent, resetContextBlockWarnings } from '../../src/recipe/compiler.js';
 import type { AgentDefinition } from '../../src/recipe/types.js';
 
 vi.mock('node:os', async (importOriginal) => {
@@ -161,6 +161,57 @@ describe('compileAgent', () => {
     const result = await compileAgent(def, tmpDir);
 
     expect(result.contextBlocks.has('missing')).toBe(false);
+  });
+
+  it('reports a missing context block once per process, not per compile', async () => {
+    // 2026-12-01: a deleted mgmt journal file produced 375 identical warnings.
+    resetContextBlockWarnings();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const def = createMinimalAgent();
+      def.context.blocks = [{ id: 'gone', source: 'memory/deleted.md' }];
+      for (let i = 0; i < 3; i++) await compileAgent(def, tmpDir);
+      const blockWarnings = warn.mock.calls.filter((call) =>
+        String(call[0]).includes('Failed to load context block gone'),
+      );
+      expect(blockWarnings).toHaveLength(1);
+      expect(String(blockWarnings[0][0])).toContain('memory/deleted.md');
+
+      // A different missing block is still reported.
+      def.context.blocks = [{ id: 'other', source: 'memory/other.md' }];
+      await compileAgent(def, tmpDir);
+      expect(
+        warn.mock.calls.filter((call) => String(call[0]).includes('context block other')),
+      ).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+      resetContextBlockWarnings();
+    }
+  });
+
+  it('warns again when a block fails after it had recovered', async () => {
+    resetContextBlockWarnings();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const count = () =>
+      warn.mock.calls.filter((call) => String(call[0]).includes('context block flaky')).length;
+    try {
+      const def = createMinimalAgent();
+      def.context.blocks = [{ id: 'flaky', source: 'flaky.md' }];
+      await compileAgent(def, tmpDir);
+      expect(count()).toBe(1);
+
+      await fs.writeFile(path.join(tmpDir, 'flaky.md'), '# Back\n');
+      const recovered = await compileAgent(def, tmpDir);
+      expect(recovered.contextBlocks.has('flaky')).toBe(true);
+
+      await fs.rm(path.join(tmpDir, 'flaky.md'));
+      await compileAgent(def, tmpDir);
+      await compileAgent(def, tmpDir);
+      expect(count()).toBe(2);
+    } finally {
+      warn.mockRestore();
+      resetContextBlockWarnings();
+    }
   });
 
   it('expands tilde in context block paths', async () => {

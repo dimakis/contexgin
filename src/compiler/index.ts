@@ -16,6 +16,27 @@ import {
 } from '../adapter/types.js';
 
 /**
+ * Required guidance does not fit the caller's budget. Required nodes are never
+ * silently trimmed, so this is a property of the request (budget too small for
+ * this workspace's required guidance), not a server fault. Callers can retry
+ * with at least `minimumTokens` or reduce the required guidance.
+ */
+export class RequiredContextBudgetError extends Error {
+  readonly code = 'REQUIRED_CONTEXT_EXCEEDS_BUDGET';
+
+  constructor(
+    readonly budget: number,
+    readonly minimumTokens: number,
+    readonly sources: string[],
+  ) {
+    super(
+      `Required context exceeds token budget ${budget}; needs at least ${minimumTokens} estimated tokens. Increase the budget or reduce required guidance. Sources: ${sources.join(', ')}`,
+    );
+    this.name = 'RequiredContextBudgetError';
+  }
+}
+
+/**
  * @deprecated Use `discoverAndAdapt()` from '../adapter/index.js' instead.
  * This was the legacy discovery path with its own hardcoded file list.
  * Kept temporarily for backward compatibility — will be removed in a future version.
@@ -265,9 +286,10 @@ export async function compile(options: CompileOptions): Promise<CompiledContext>
   const optional = filtered.filter((n) => !isRequired(n));
   const { included, trimmed } = trimNodesToBudget([...required, ...optional], tokenBudget);
   if (required.some((n) => !included.includes(n))) {
-    const minimum = estimateTokens(assembleGroupedPayload(required));
-    throw new Error(
-      `Required context exceeds token budget ${tokenBudget}; needs at least ${minimum} estimated tokens. Increase the budget or reduce required guidance. Sources: ${[...new Set(required.map((n) => n.origin.relativePath))].join(', ')}`,
+    throw new RequiredContextBudgetError(
+      tokenBudget,
+      estimateTokens(assembleGroupedPayload(required)),
+      [...new Set(required.map((n) => n.origin.relativePath))],
     );
   }
 
