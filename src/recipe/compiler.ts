@@ -190,7 +190,8 @@ async function compileBootContext(
   };
 }
 
-const warnedContextBlocks = new Set<string>();
+// Last failure reported for each (workspace, block, source); cleared on success.
+const warnedContextBlocks = new Map<string, string>();
 
 /** Forget which missing context blocks were already reported (tests only). */
 export function resetContextBlockWarnings(): void {
@@ -207,6 +208,7 @@ async function compileContextBlocks(
   const compiled = new Map<string, { content: string; tokens: number; source: string }>();
 
   for (const block of blocks) {
+    const key = `${workspaceRoot}\0${block.id}\0${block.source}`;
     try {
       const fullPath = path.resolve(workspaceRoot, expandTilde(block.source));
       const content = await fs.readFile(fullPath, 'utf-8');
@@ -218,16 +220,17 @@ async function compileContextBlocks(
         tokens,
         source: block.source,
       });
+      // Recovered: a later failure is news again.
+      warnedContextBlocks.delete(key);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       // Recipes compile on every agent context request; a stale reference
-      // would otherwise repeat the same warning indefinitely. Warn once per
-      // block, source and failure until it changes.
-      const key = `${workspaceRoot}\0${block.id}\0${block.source}\0${msg}`;
-      if (!warnedContextBlocks.has(key)) {
-        warnedContextBlocks.add(key);
+      // would otherwise repeat the same warning indefinitely. Warn when a
+      // block starts failing or its failure changes, not on every compile.
+      if (warnedContextBlocks.get(key) !== msg) {
+        warnedContextBlocks.set(key, msg);
         console.warn(
-          `[recipe] Failed to load context block ${block.id} from ${block.source}: ${msg} (reported once per process)`,
+          `[recipe] Failed to load context block ${block.id} from ${block.source}: ${msg} (repeats suppressed until it changes)`,
         );
       }
     }

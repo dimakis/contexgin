@@ -189,6 +189,31 @@ describe('compileAgent', () => {
     }
   });
 
+  it('warns again when a block fails after it had recovered', async () => {
+    resetContextBlockWarnings();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const count = () =>
+      warn.mock.calls.filter((call) => String(call[0]).includes('context block flaky')).length;
+    try {
+      const def = createMinimalAgent();
+      def.context.blocks = [{ id: 'flaky', source: 'flaky.md' }];
+      await compileAgent(def, tmpDir);
+      expect(count()).toBe(1);
+
+      await fs.writeFile(path.join(tmpDir, 'flaky.md'), '# Back\n');
+      const recovered = await compileAgent(def, tmpDir);
+      expect(recovered.contextBlocks.has('flaky')).toBe(true);
+
+      await fs.rm(path.join(tmpDir, 'flaky.md'));
+      await compileAgent(def, tmpDir);
+      await compileAgent(def, tmpDir);
+      expect(count()).toBe(2);
+    } finally {
+      warn.mockRestore();
+      resetContextBlockWarnings();
+    }
+  });
+
   it('expands tilde in context block paths', async () => {
     const originalHome = os.homedir();
     vi.mocked(os.homedir).mockReturnValue(tmpDir);

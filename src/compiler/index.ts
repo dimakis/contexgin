@@ -16,11 +16,6 @@ import {
 } from '../adapter/types.js';
 
 /**
- * @deprecated Use `discoverAndAdapt()` from '../adapter/index.js' instead.
- * This was the legacy discovery path with its own hardcoded file list.
- * Kept temporarily for backward compatibility — will be removed in a future version.
- */
-/**
  * Required guidance does not fit the caller's budget. Required nodes are never
  * silently trimmed, so this is a property of the request (budget too small for
  * this workspace's required guidance), not a server fault. Callers can retry
@@ -41,6 +36,11 @@ export class RequiredContextBudgetError extends Error {
   }
 }
 
+/**
+ * @deprecated Use `discoverAndAdapt()` from '../adapter/index.js' instead.
+ * This was the legacy discovery path with its own hardcoded file list.
+ * Kept temporarily for backward compatibility — will be removed in a future version.
+ */
 export async function discoverSources(workspaceRoot: string): Promise<ContextSource[]> {
   const nodes = await discoverAndAdapt(workspaceRoot);
   return nodesToSources(nodes) as ContextSource[];
