@@ -166,27 +166,64 @@ describe('knowledge publication', () => {
       ).statusCode,
     ).toBe(401);
     expect(publisher.status('notes').requested).toBe(0);
+    // A bad signature is counted publisher-wide, never attributed to a source.
+    expect(publisher.webhookSummary()).toEqual({
+      sources: [
+        {
+          id: 'notes',
+          webhookEnrolled: true,
+          lastWebhookDeliveryAt: null,
+          webhookDeliveriesSinceBoot: 0,
+        },
+      ],
+      webhookRejectedSinceBoot: 1,
+    });
     expect(
       (await app.inject({ method: 'POST', url: '/api/publications/github', headers, payload }))
         .statusCode,
     ).toBe(202);
     expect(publisher.status('notes').requested).toBe(1);
+    const delivered = publisher.webhookStatus('notes');
+    expect(delivered.webhookDeliveriesSinceBoot).toBe(1);
+    expect(Date.parse(delivered.lastWebhookDeliveryAt!)).toBeGreaterThan(0);
+    // A GitHub redelivery of the same ID is neither queued nor counted again.
     expect(
       (await app.inject({ method: 'POST', url: '/api/publications/github', headers, payload }))
         .statusCode,
     ).toBe(202);
     expect(publisher.status('notes').requested).toBe(1);
-    await publisher.drain();
-    expect(publisher.current('notes')!.revision).toBe(git('rev-parse', 'main'));
-    expect((await app.inject({ url: '/api/publications/notes' })).statusCode).toBe(401);
+    expect(publisher.webhookStatus('notes')).toEqual(delivered);
+    // Another branch's push is acknowledged but is not a delivery for this source.
+    const other = JSON.stringify({
+      repository: { full_name: 'example/notes' },
+      ref: 'refs/heads/dev',
+    });
     expect(
       (
         await app.inject({
-          url: '/api/publications/notes',
-          headers: { authorization: 'Bearer read-token' },
+          method: 'POST',
+          url: '/api/publications/github',
+          headers: {
+            ...headers,
+            'x-github-delivery': 'd2',
+            'x-hub-signature-256': `sha256=${createHmac('sha256', 'test-secret').update(other).digest('hex')}`,
+          },
+          payload: other,
         })
-      ).json().current.revision,
-    ).toBe(git('rev-parse', 'main'));
+      ).statusCode,
+    ).toBe(202);
+    expect(publisher.webhookStatus('notes').webhookDeliveriesSinceBoot).toBe(1);
+    await publisher.drain();
+    expect(publisher.current('notes')!.revision).toBe(git('rev-parse', 'main'));
+    expect((await app.inject({ url: '/api/publications/notes' })).statusCode).toBe(401);
+    const read = (
+      await app.inject({
+        url: '/api/publications/notes',
+        headers: { authorization: 'Bearer read-token' },
+      })
+    ).json();
+    expect(read.current.revision).toBe(git('rev-parse', 'main'));
+    expect(read.webhook).toEqual(delivered);
     await writeFile(join(repo, 'AGENTS.md'), '# New accepted instructions\n\nRemember topaz.\n');
     git('add', 'AGENTS.md');
     git('commit', '-m', 'new accepted knowledge');

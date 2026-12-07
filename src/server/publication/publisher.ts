@@ -54,6 +54,16 @@ export interface Publication {
   directory: string;
   manifestSha256: string;
 }
+/** In-memory, since this process started; restarts reset it. */
+export interface WebhookStatus {
+  lastWebhookDeliveryAt: string | null;
+  webhookDeliveriesSinceBoot: number;
+}
+export interface PublicationWebhookSummary {
+  sources: Array<{ id: string; webhookEnrolled: boolean } & WebhookStatus>;
+  /** Signed-delivery failures: GitHub (or anyone) reached the endpoint with the wrong secret. */
+  webhookRejectedSinceBoot: number;
+}
 interface State {
   requested: number;
   completed: number;
@@ -162,6 +172,9 @@ export class KnowledgePublisher {
   private closed = false;
   private rescan = false;
   private admissions = new Set<() => void>();
+  /** Since this process started: signed push deliveries newly queued per source. */
+  private webhooks = new Map<string, { lastDeliveryAt: number; deliveries: number }>();
+  private webhooksRejected = 0;
   readonly sources: readonly KnowledgeSource[];
 
   constructor(private config: PublicationConfig) {
@@ -342,6 +355,43 @@ export class KnowledgePublisher {
     })();
   }
 
+  /** Queue a verified GitHub push delivery for a matching source and record it
+   * for observability. A redelivery of the same ID is neither queued nor counted. */
+  enqueueWebhookDelivery(id: string, delivery: string): boolean {
+    const queued = this.enqueue(id, delivery);
+    if (queued)
+      this.webhooks.set(id, {
+        lastDeliveryAt: Date.now(),
+        deliveries: (this.webhooks.get(id)?.deliveries ?? 0) + 1,
+      });
+    return queued;
+  }
+  /** A webhook request whose signature did not verify; it cannot name a source. */
+  recordRejectedWebhook(): void {
+    this.webhooksRejected++;
+  }
+  /** Whether GitHub push deliveries have reached this source since this process
+   * started. Absent deliveries after an accepted merge mean the webhook is not
+   * delivered; Mitzo then triggers publication on its next command. */
+  webhookStatus(id: string): WebhookStatus {
+    this.status(id);
+    const observed = this.webhooks.get(id);
+    return {
+      lastWebhookDeliveryAt: observed ? new Date(observed.lastDeliveryAt).toISOString() : null,
+      webhookDeliveriesSinceBoot: observed?.deliveries ?? 0,
+    };
+  }
+  webhookSummary(): PublicationWebhookSummary {
+    return {
+      sources: this.sources.map((source) => ({
+        id: source.id,
+        webhookEnrolled: source.githubRepository !== undefined,
+        ...this.webhookStatus(source.id),
+      })),
+      webhookRejectedSinceBoot: this.webhooksRejected,
+    };
+  }
+
   /** Wait only for this admission's generation, independently of unrelated deliveries. */
   async reconcile(id: string): Promise<boolean> {
     if (this.closed) return false;
@@ -394,6 +444,17 @@ export class KnowledgePublisher {
   /** Webhooks wake immediately; this timer handles retries and 30-minute recovery. */
   start(): void {
     if (this.timer || this.closed) return;
+    // Operators read webhook health from this line and from /health; a merge
+    // followed by no delivery line means GitHub is not reaching the publisher.
+    console.info(
+      `[publication] started ${JSON.stringify({
+        webhookEnrolled: this.sources
+          .filter((source) => source.githubRepository !== undefined)
+          .map((source) => source.id),
+        webhookDeliveriesSinceBoot: 0,
+        recoveryIntervalMinutes: 30,
+      })}`,
+    );
     let lastRecovery = Date.now();
     for (const source of this.sources) this.enqueue(source.id);
     void this.drain();

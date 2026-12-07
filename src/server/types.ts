@@ -1,6 +1,6 @@
 import type { HubGraph, Violation } from '../graph/types.js';
 import type { SerializedNode } from '../compiler/types.js';
-import type { PublicationConfig } from './publication/publisher.js';
+import type { PublicationConfig, PublicationWebhookSummary } from './publication/publisher.js';
 
 // ── Defaults ───────────────────────────────────────────────────
 
@@ -57,6 +57,8 @@ export interface ServerState {
   rebuilding: boolean;
   /** Violation counts from last validation */
   violations: { errors: number; warnings: number; info: number };
+  /** Webhook observation of the enrolled knowledge publisher, when configured. */
+  publication?: () => PublicationWebhookSummary;
 }
 
 // ── API Types ───────────────────────────────────────────────────
@@ -70,6 +72,8 @@ export interface HealthResponse {
   spokes: number;
   lastBuild: string | null;
   violations: { errors: number; warnings: number; info: number };
+  /** Present only when knowledge publication is enrolled. */
+  publication?: PublicationWebhookSummary;
 }
 
 export interface CompileRequest {

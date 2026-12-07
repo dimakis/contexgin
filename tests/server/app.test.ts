@@ -173,6 +173,49 @@ describe('ContexGin Server', () => {
       expect(typeof body.violations.errors).toBe('number');
       expect(typeof body.violations.warnings).toBe('number');
       expect(typeof body.violations.info).toBe('number');
+      expect(body).not.toHaveProperty('publication');
+    });
+
+    it('reports webhook deliveries since boot when publication is enrolled', async () => {
+      const root = await createTestWorkspace(tmpDir);
+      vi.stubEnv('TEST_PUBLICATION_SECRET', 'secret');
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+      server = await createServer({
+        ...DEFAULT_CONFIG,
+        roots: [root],
+        dbPath: ':memory:',
+        publication: {
+          root: path.join(tmpDir, 'publication-state'),
+          webhookSecretEnv: 'TEST_PUBLICATION_SECRET',
+          sources: [
+            {
+              id: 'notes',
+              url: path.join(tmpDir, 'missing-source'),
+              ref: 'refs/heads/main',
+              githubRepository: 'example/notes',
+              paths: ['AGENTS.md'],
+            },
+          ],
+        },
+      });
+
+      const body = (await server.app.inject({ method: 'GET', url: '/health' })).json();
+
+      expect(body.publication).toEqual({
+        sources: [
+          {
+            id: 'notes',
+            webhookEnrolled: true,
+            lastWebhookDeliveryAt: null,
+            webhookDeliveriesSinceBoot: 0,
+          },
+        ],
+        webhookRejectedSinceBoot: 0,
+      });
+      // The startup line names the enrolled sources, so a merge without a
+      // following delivery line shows the webhook is not reaching the publisher.
+      expect(info).toHaveBeenCalledWith(expect.stringContaining('"webhookEnrolled":["notes"]'));
+      vi.unstubAllEnvs();
     });
   });
 
