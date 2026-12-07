@@ -74,6 +74,8 @@ export async function createServer(config: ServerConfig): Promise<ContexGinServe
       workspaceRoots: [...config.roots, ...(config.publication.workspaceRoots ?? [])],
     });
     publicationRoutes(app, publisher, publicationSecret!, readToken);
+    const enrolled = publisher;
+    state.publication = () => enrolled.webhookSummary();
     app.addHook('onReady', async () => {
       publisher!.start();
     });

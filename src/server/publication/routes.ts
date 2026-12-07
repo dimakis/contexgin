@@ -31,6 +31,7 @@ export function publicationRoutes(
       return {
         current: publisher.current(request.params.source),
         status: publisher.status(request.params.source),
+        webhook: publisher.webhookStatus(request.params.source),
       };
     });
     app.post<{ Params: { source: string } }>(
@@ -64,8 +65,11 @@ export function publicationRoutes(
         typeof provided !== 'string' ||
         Buffer.byteLength(provided) !== Buffer.byteLength(expected) ||
         !timingSafeEqual(Buffer.from(provided), Buffer.from(expected))
-      )
+      ) {
+        publisher.recordRejectedWebhook();
+        console.warn('[publication] webhook rejected: invalid signature');
         return reply.code(401).send({ error: 'Invalid signature' });
+      }
       const delivery = request.headers['x-github-delivery'];
       if (typeof delivery !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(delivery))
         return reply.code(400).send({ error: 'Delivery id required' });
@@ -86,7 +90,13 @@ export function publicationRoutes(
                 s.ref === event.ref,
             )
           : [];
-      for (const source of matched) publisher.enqueue(source.id, delivery);
+      const queued = matched
+        .filter((source) => publisher.enqueueWebhookDelivery(source.id, delivery))
+        .map((source) => source.id);
+      if (queued.length)
+        console.info(
+          `[publication] webhook delivery ${JSON.stringify({ delivery, sources: queued })}`,
+        );
       // Durable SQLite transaction completed before ACK; fetch and compilation run separately.
       reply.code(202).send({ accepted: true, sources: matched.map((s) => s.id) });
       setImmediate(() => publisher.wake());

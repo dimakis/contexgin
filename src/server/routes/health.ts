@@ -14,6 +14,7 @@ export function healthRoute(app: FastifyInstance, state: ServerState): void {
       spokes: graph?.hubs.reduce((n, h) => n + h.spokes.length, 0) ?? 0,
       lastBuild: state.lastBuild?.toISOString() ?? null,
       violations: state.violations,
+      ...(state.publication ? { publication: state.publication() } : {}),
     };
   });
 }
